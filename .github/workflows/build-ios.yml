@@ -1,0 +1,62 @@
+# Builds the capture app of wesbos/3d-model-anything (MIT) as an unsigned .ipa on GitHub's Apple-silicon runner, for
+# an owner without an Apple-silicon Mac. Put this file into a fork of that repository as .github/workflows/build-ios.yml
+# and start it by hand (Actions > Build unsigned IPA > Run workflow). See README.md beside this file.
+# Written from the project's public description on 2026-12-12; never run by the lead (it needs the owner's fork).
+name: Build unsigned IPA
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "A bundle id of your own, lowercase (for instance com.yourname.housecapture)"
+        required: true
+        default: "com.example.housecapture"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27  # arm64, with the iOS 27 SDK; free for a public repository
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose the newest Xcode 27
+        run: |
+          newest=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$newest" ] && sudo xcode-select -s "$newest/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
+      - name: Install XcodeGen (the project file is generated, not kept in the repository)
+        run: command -v xcodegen || brew install xcodegen
+      - name: Generate the Xcode project
+        working-directory: apps/house-capture
+        run: xcodegen generate
+      - name: Build for a device, unsigned
+        working-directory: apps/house-capture
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project HouseCapture.xcodeproj \
+            -scheme HouseCapture \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            PRODUCT_BUNDLE_IDENTIFIER="${{ inputs.bundle_id }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build | tail -200
+      - name: Pack the .ipa
+        working-directory: apps/house-capture
+        run: |
+          app="build/Build/Products/Release-iphoneos/HouseCapture.app"
+          test -d "$app"
+          rm -rf Payload && mkdir Payload
+          cp -R "$app" Payload/
+          zip -qry HouseCapture-unsigned.ipa Payload
+          ls -lh HouseCapture-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HouseCapture-unsigned-ipa
+          path: apps/house-capture/HouseCapture-unsigned.ipa
+          retention-days: 14
